@@ -1,9 +1,2 @@
 node_modules
-echo -e "\n*.md" >> .gitignore
-echo "application.properties" >> .gitignoreapplication.properties
 **/application.properties
-*.md
-*.md
-*.md
-*.md
-*.md
