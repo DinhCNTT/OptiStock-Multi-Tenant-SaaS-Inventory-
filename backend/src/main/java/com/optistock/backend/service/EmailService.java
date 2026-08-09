@@ -1,8 +1,11 @@
 package com.optistock.backend.service;
 
+import com.optistock.backend.dto.EmailPayload;
 import jakarta.mail.MessagingException;
 import jakarta.mail.internet.MimeMessage;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.mail.javamail.JavaMailSender;
 import org.springframework.mail.javamail.MimeMessageHelper;
 import org.springframework.stereotype.Service;
@@ -13,21 +16,25 @@ public class EmailService {
     @Autowired
     private JavaMailSender mailSender;
 
+    @Autowired
+    private RabbitTemplate rabbitTemplate;
+
+    @Value("${optistock.rabbitmq.exchange.email}")
+    private String exchangeName;
+
+    @Value("${optistock.rabbitmq.routingkey.email}")
+    private String routingKey;
+
     // Màu chủ đạo của thương hiệu (Vàng cam)
     private static final String BRAND_COLOR = "#F59E0B";
     private static final String BRAND_NAME = "OptiStock";
 
     /**
-     * Gửi email OTP cho việc reset mật khẩu (HTML)
+     * Gửi email OTP cho việc reset mật khẩu (Gửi vào Queue)
      */
     public void sendOtpEmail(String email, String otp) {
         try {
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-            helper.setTo(email);
-            helper.setSubject(" Mã xác thực OTP - " + BRAND_NAME);
-
+            String subject = " Mã xác thực OTP - " + BRAND_NAME;
             String htmlContent = """
                 <!DOCTYPE html>
                 <html>
@@ -58,27 +65,28 @@ public class EmailService {
                 </html>
                 """.formatted(BRAND_COLOR, BRAND_NAME, BRAND_COLOR, BRAND_COLOR, otp, BRAND_NAME);
 
-            helper.setText(htmlContent, true); // true = isHtml
-            mailSender.send(message);
-            System.out.println("HTML OTP email sent to: " + email);
+            // Gửi lên RabbitMQ thay vì gửi trực tiếp
+            EmailPayload payload = EmailPayload.builder()
+                    .to(email)
+                    .subject(subject)
+                    .body(htmlContent)
+                    .build();
+            
+            rabbitTemplate.convertAndSend(exchangeName, routingKey, payload);
+            System.out.println("Queued OTP email task to RabbitMQ for: " + email);
 
-        } catch (MessagingException e) {
-            System.err.println("Failed to send HTML OTP email: " + e.getMessage());
+        } catch (Exception e) {
+            System.err.println("Failed to queue OTP email: " + e.getMessage());
             throw new RuntimeException("Failed to send OTP email", e);
         }
     }
 
     /**
-     * Gửi email xác nhận đăng ký (HTML)
+     * Gửi email xác nhận đăng ký (Gửi vào Queue)
      */
     public void sendWelcomeEmail(String email, String fullName) {
         try {
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-            helper.setTo(email);
-            helper.setSubject(" Chào mừng bạn đến với " + BRAND_NAME + "!");
-
+            String subject = " Chào mừng bạn đến với " + BRAND_NAME + "!";
             String htmlContent = """
                 <!DOCTYPE html>
                 <html>
@@ -109,26 +117,27 @@ public class EmailService {
                 </html>
                 """.formatted(BRAND_COLOR, BRAND_NAME, fullName, BRAND_NAME, BRAND_COLOR, BRAND_NAME);
 
-            helper.setText(htmlContent, true);
-            mailSender.send(message);
-            System.out.println("HTML Welcome email sent to: " + email);
+            // Gửi lên RabbitMQ thay vì gửi trực tiếp
+            EmailPayload payload = EmailPayload.builder()
+                    .to(email)
+                    .subject(subject)
+                    .body(htmlContent)
+                    .build();
 
-        } catch (MessagingException e) {
-            System.err.println("Failed to send welcome email: " + e.getMessage());
+            rabbitTemplate.convertAndSend(exchangeName, routingKey, payload);
+            System.out.println("Queued Welcome email task to RabbitMQ for: " + email);
+
+        } catch (Exception e) {
+            System.err.println("Failed to queue welcome email: " + e.getMessage());
         }
     }
 
     /**
-     * Gửi email thông báo thay đổi mật khẩu (HTML)
+     * Gửi email thông báo thay đổi mật khẩu (Gửi vào Queue)
      */
     public void sendPasswordChangeEmail(String email, String fullName) {
         try {
-            MimeMessage message = mailSender.createMimeMessage();
-            MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
-
-            helper.setTo(email);
-            helper.setSubject(" Cảnh báo bảo mật: Mật khẩu đã thay đổi");
-
+            String subject = " Cảnh báo bảo mật: Mật khẩu đã thay đổi";
             String htmlContent = """
                 <!DOCTYPE html>
                 <html>
@@ -171,33 +180,59 @@ public class EmailService {
                 </html>
                 """.formatted(BRAND_COLOR, BRAND_NAME, fullName, BRAND_COLOR, BRAND_NAME);
 
-            helper.setText(htmlContent, true);
-            mailSender.send(message);
-            System.out.println("HTML Password change email sent to: " + email);
+            // Gửi lên RabbitMQ thay vì gửi trực tiếp
+            EmailPayload payload = EmailPayload.builder()
+                    .to(email)
+                    .subject(subject)
+                    .body(htmlContent)
+                    .build();
 
-        } catch (MessagingException e) {
-            System.err.println("Failed to send password change email: " + e.getMessage());
+            rabbitTemplate.convertAndSend(exchangeName, routingKey, payload);
+            System.out.println("Queued Password Change email task to RabbitMQ for: " + email);
+
+        } catch (Exception e) {
+            System.err.println("Failed to queue password change email: " + e.getMessage());
         }
     }
 
     /**
-     * Gửi email lời mời join Tenant
+     * Gửi email lời mời join Tenant (Gửi vào Queue)
      */
     public void sendInvitationEmail(String toEmail, String subject, String htmlContent) {
+        try {
+            // Gửi lên RabbitMQ thay vì gửi trực tiếp
+            EmailPayload payload = EmailPayload.builder()
+                    .to(toEmail)
+                    .subject(subject)
+                    .body(htmlContent)
+                    .build();
+
+            rabbitTemplate.convertAndSend(exchangeName, routingKey, payload);
+            System.out.println("Queued Invitation email task to RabbitMQ for: " + toEmail);
+
+        } catch (Exception e) {
+            System.err.println("Failed to queue invitation email: " + e.getMessage());
+            throw new RuntimeException("Failed to send invitation email", e);
+        }
+    }
+
+    /**
+     * Thực hiện gửi email vật lý thông qua SMTP (được gọi bởi RabbitMQ Consumer)
+     */
+    public void sendEmailDirectly(String to, String subject, String body) {
         try {
             MimeMessage message = mailSender.createMimeMessage();
             MimeMessageHelper helper = new MimeMessageHelper(message, true, "UTF-8");
 
-            helper.setTo(toEmail);
+            helper.setTo(to);
             helper.setSubject(subject);
-            helper.setText(htmlContent, true);
+            helper.setText(body, true); // true = HTML
 
             mailSender.send(message);
-            System.out.println("Invitation email sent to: " + toEmail);
-
+            System.out.println("SMTP email sent successfully to: " + to);
         } catch (MessagingException e) {
-            System.err.println("Failed to send invitation email: " + e.getMessage());
-            throw new RuntimeException("Failed to send invitation email", e);
+            System.err.println("Failed to send SMTP email to: " + to + ". Error: " + e.getMessage());
+            throw new RuntimeException("Failed to send SMTP email", e); // Throw exception để RabbitMQ thực hiện retry
         }
     }
 }
